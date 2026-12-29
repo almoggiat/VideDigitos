@@ -1,0 +1,29 @@
+config BR2_PACKAGE_EMBPROJ
+	bool "embproj"
+	depends on BR2_INSTALL_LIBSTDCPP # libcamera, opencv4
+	depends on BR2_USE_WCHAR # libcamera, opencv4
+	depends on BR2_TOOLCHAIN_HAS_THREADS_NPTL # opencv4
+	depends on BR2_TOOLCHAIN_HAS_ATOMIC # opencv4
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_10 # libcamera
+	depends on BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_3 # libcamera
+	depends on !BR2_STATIC_LIBS # libcamera, opencv4
+	depends on BR2_PACKAGE_LIBCAMERA_ARCH_SUPPORTS
+	select BR2_PACKAGE_OPENCV4
+	select BR2_PACKAGE_OPENCV4_LIB_IMGPROC
+	select BR2_PACKAGE_LIBCAMERA
+	select BR2_PACKAGE_LIBGPIOD # the code uses the 1.x API
+	help
+	  Password system controlled by hand gestures in front of a
+	  camera, with a small LED display. It starts at boot.
+
+	  Made for the Raspberry Pi 5. The camera also needs
+	  BR2_PACKAGE_LIBCAMERA_PIPELINE_RPI_PISP.
+
+	  https://github.com/almoggiat/VideDigitos
+
+comment "embproj needs a toolchain w/ C++, wchar, NPTL, atomic, dynamic library, gcc >= 10, headers >= 5.3"
+	depends on BR2_PACKAGE_LIBCAMERA_ARCH_SUPPORTS
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_USE_WCHAR || \
+		!BR2_TOOLCHAIN_HAS_THREADS_NPTL || !BR2_TOOLCHAIN_HAS_ATOMIC || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_10 || \
+		!BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_3 || BR2_STATIC_LIBS

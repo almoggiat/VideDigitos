@@ -1,0 +1,25 @@
+#pragma once
+
+enum class State
+{
+    CALIBRATION,
+    MAIN_MENU_NO_SAVED_PASSWORD,
+    MAIN_MENU_SAVED_PASSWORD,
+    SET_PASSWORD,
+    ENTER_PASSWORD_BEFORE_SETTING_PASSWORD,
+    ENTER_PASSWORD,
+    ESC_MENU,
+    PASSWORD_SUCCESS_FEEDBACK,
+    PASSWORD_FAILURE_FEEDBACK
+};
+
+// All three are protected by shared_mutex.
+extern State current_state;
+extern State previous_state; //only relevant during ESC menu and password feedback
+extern long long state_entered_ms; // CLOCK_MONOTONIC time of the last change
+
+const char* state_name(State state);
+
+// The only way to change current_state. shared_mutex must be held.
+// Logs the change and records when it happened.
+void set_state(State new_state);

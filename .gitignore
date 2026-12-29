@@ -1,0 +1,3 @@
+/build/
+# May hold a Wi-Fi password.
+wpa_supplicant.conf

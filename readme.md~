@@ -1,0 +1,54 @@
+# VideDigitos
+
+A password system controlled by hand gestures, for the Raspberry Pi 5. A camera
+counts the raised fingers, and four red/green pixels show the current menu and
+the password progress. The program is called `embproj` and starts at boot.
+
+This is a demonstration. The password is kept only in RAM and is also written
+to the system log.
+
+## Folders
+
+| Folder | Contents |
+|---|---|
+| [src](src/readme.md) | The program: threads, state machine, finger detector and drivers |
+| [inc](inc/readme.md) | Header files and settings |
+| [test](test/readme.md) | Test of the finger detector, runs on a PC |
+| [buildroot](buildroot/readme.md) | The Buildroot patch, and the package it adds |
+
+## Hardware
+
+- Raspberry Pi 5
+- CSI (ribbon cable) camera: **TODO: camera model**
+- Four red/green pixels with four anodes and two shared cathodes, on six GPIO
+  pins. The pins are listed in `inc/led_config.hpp`.
+
+## Using it
+
+1. After boot the system calibrates. Hold a closed fist in front of the camera.
+2. In the main menu, show 2 fingers to set a password. Once a password is
+   saved, 1 finger enters it and 2 fingers change it.
+3. A password is four digits from 1 to 5. A fist is the resting pose and enters
+   nothing. Make a fist between two identical digits.
+4. While entering a password, cover the camera to open the ESC menu:
+   1 resumes, 2 deletes the last digit, 3 clears all digits, 4 returns to the
+   main menu.
+
+In password entry, confirmed digits are lit and the current one blinks. In all
+other modes the pixels show the number of the mode in binary (red 0, green 1,
+top pixel first). The numbers are in `inc/led_translation.hpp`.
+
+## Building
+
+The program is built by Buildroot as the package `embproj`. The patch in
+[buildroot](buildroot/readme.md) adds it. The `Makefile` here is called by that
+package, which passes its own compiler and flags.
+
+## Log
+
+The program logs through syslog as `embproj`: state changes, the digits entered
+and errors. On the board:
+
+    grep embproj /var/log/messages
+
+`/var/log` is in RAM, so the log is empty after a reboot.

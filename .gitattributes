@@ -1,0 +1,9 @@
+# These files stop working with Windows line endings.
+Makefile    text eol=lf
+*.mk        text eol=lf
+*.sh        text eol=lf
+Config.in   text eol=lf
+*.hash      text eol=lf
+S99embproj  text eol=lf
+# A patch must stay byte for byte as it was made.
+*.patch     -text
