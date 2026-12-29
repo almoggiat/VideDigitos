@@ -1,0 +1,375 @@
+diff --git a/board/raspberrypi/config_5.txt b/board/raspberrypi/config_5.txt
+index 3fa74684..0a0df3fb 100644
+--- a/board/raspberrypi/config_5.txt
++++ b/board/raspberrypi/config_5.txt
+@@ -16,3 +16,9 @@ disable_overscan=1
+ # Enable UART0 for serial console on ttyAMA0
+ dtparam=uart0=on
+ enable_rp1_uart=1
++
++# Enable I2C
++dtparam=i2c_arm=on
++
++# Enable automatic camera detection
++camera_auto_detect=1
+diff --git a/board/raspberrypi/logtel-overlay/etc/modules-load.d/i2c.conf b/board/raspberrypi/logtel-overlay/etc/modules-load.d/i2c.conf
+new file mode 100644
+index 00000000..e8a2700c
+--- /dev/null
++++ b/board/raspberrypi/logtel-overlay/etc/modules-load.d/i2c.conf
+@@ -0,0 +1,3 @@
++i2c_designware_platform
++i2c_designware_core
++i2c_dev
+diff --git a/configs/trn_raspberrypi5_defconfig b/configs/trn_raspberrypi5_defconfig
+index 2906b9b0..21222314 100644
+--- a/configs/trn_raspberrypi5_defconfig
++++ b/configs/trn_raspberrypi5_defconfig
+@@ -31,8 +31,13 @@ BR2_PACKAGE_RPI_FIRMWARE=y
+ BR2_PACKAGE_RPI_FIRMWARE_CONFIG_FILE="board/raspberrypi5/config_5.txt"
+ BR2_PACKAGE_RPI_FIRMWARE_CMDLINE_FILE="board/raspberrypi5/cmdline_5.txt"
+ BR2_PACKAGE_I2C_TOOLS=y
+-BR2_PACKAGE_LIBGPIOD=y
++BR2_PACKAGE_OPENCV4_LIB_SHAPE=y
+ BR2_PACKAGE_LIBGPIOD_TOOLS=y
++BR2_PACKAGE_LIBCAMERA_PIPELINE_RPI_PISP=y
++BR2_PACKAGE_LIBCAMERA_PIPELINE_UVCVIDEO=y
++BR2_PACKAGE_EMBPROJ=y
++BR2_PACKAGE_DROPBEAR=y
++BR2_PACKAGE_GESFTPSERVER=y
+ BR2_PACKAGE_IW=y
+ BR2_PACKAGE_WIRELESS_REGDB=y
+ BR2_PACKAGE_WPA_SUPPLICANT=y
+@@ -51,9 +56,10 @@ BR2_PACKAGE_WPA_SUPPLICANT_PASSPHRASE=y
+ BR2_PACKAGE_WPA_SUPPLICANT_WEP=y
+ BR2_PACKAGE_KMOD=y
+ BR2_PACKAGE_KMOD_TOOLS=y
++BR2_PACKAGE_NANO=y
+ BR2_TARGET_ROOTFS_EXT2=y
+ BR2_TARGET_ROOTFS_EXT2_4=y
+-BR2_TARGET_ROOTFS_EXT2_SIZE="120M"
++BR2_TARGET_ROOTFS_EXT2_SIZE="256M"
+ # BR2_TARGET_ROOTFS_TAR is not set
+ BR2_PACKAGE_HOST_DOSFSTOOLS=y
+ BR2_PACKAGE_HOST_GENIMAGE=y
+diff --git a/package/Config.in b/package/Config.in
+index 60588006..2cec80b9 100644
+--- a/package/Config.in
++++ b/package/Config.in
+@@ -1957,6 +1957,7 @@ menu "Multimedia"
+ 	source "package/libbdplus/Config.in"
+ 	source "package/libbluray/Config.in"
+ 	source "package/libcamera/Config.in"
++	source "package/libpisp/Config.in"
+ 	source "package/libcamera-apps/Config.in"
+ 	source "package/libde265/Config.in"
+ 	source "package/libdvbcsa/Config.in"
+@@ -2375,6 +2376,7 @@ menu "Miscellaneous"
+ 	source "package/collectd/Config.in"
+ 	source "package/collectl/Config.in"
+ 	source "package/domoticz/Config.in"
++	source "package/embproj/Config.in"
+ 	source "package/empty/Config.in"
+ 	source "package/fft-eval/Config.in"
+ 	source "package/gitlab-runner/Config.in"
+diff --git a/package/embproj/Config.in b/package/embproj/Config.in
+new file mode 100644
+index 00000000..59c1a9a6
+--- /dev/null
++++ b/package/embproj/Config.in
+@@ -0,0 +1,29 @@
++config BR2_PACKAGE_EMBPROJ
++	bool "embproj"
++	depends on BR2_INSTALL_LIBSTDCPP # libcamera, opencv4
++	depends on BR2_USE_WCHAR # libcamera, opencv4
++	depends on BR2_TOOLCHAIN_HAS_THREADS_NPTL # opencv4
++	depends on BR2_TOOLCHAIN_HAS_ATOMIC # opencv4
++	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_10 # libcamera
++	depends on BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_3 # libcamera
++	depends on !BR2_STATIC_LIBS # libcamera, opencv4
++	depends on BR2_PACKAGE_LIBCAMERA_ARCH_SUPPORTS
++	select BR2_PACKAGE_OPENCV4
++	select BR2_PACKAGE_OPENCV4_LIB_IMGPROC
++	select BR2_PACKAGE_LIBCAMERA
++	select BR2_PACKAGE_LIBGPIOD # the code uses the 1.x API
++	help
++	  Password system controlled by hand gestures in front of a
++	  camera, with a small LED display. It starts at boot.
++
++	  Made for the Raspberry Pi 5. The camera also needs
++	  BR2_PACKAGE_LIBCAMERA_PIPELINE_RPI_PISP.
++
++	  https://github.com/almoggiat/VideDigitos
++
++comment "embproj needs a toolchain w/ C++, wchar, NPTL, atomic, dynamic library, gcc >= 10, headers >= 5.3"
++	depends on BR2_PACKAGE_LIBCAMERA_ARCH_SUPPORTS
++	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_USE_WCHAR || \
++		!BR2_TOOLCHAIN_HAS_THREADS_NPTL || !BR2_TOOLCHAIN_HAS_ATOMIC || \
++		!BR2_TOOLCHAIN_GCC_AT_LEAST_10 || \
++		!BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_3 || BR2_STATIC_LIBS
+diff --git a/package/embproj/S99embproj b/package/embproj/S99embproj
+new file mode 100755
+index 00000000..851b13ed
+--- /dev/null
++++ b/package/embproj/S99embproj
+@@ -0,0 +1,54 @@
++#!/bin/sh
++
++DAEMON="embproj"
++PIDFILE="/var/run/$DAEMON.pid"
++
++# embproj stays in the foreground and writes no pidfile, so start-stop-daemon
++# does both: --background and --make-pidfile.
++start() {
++	printf 'Starting %s: ' "$DAEMON"
++	start-stop-daemon --start --background --make-pidfile \
++		--pidfile "$PIDFILE" --exec "/usr/bin/$DAEMON"
++	status=$?
++	if [ "$status" -eq 0 ]; then
++		echo "OK"
++	else
++		echo "FAIL"
++	fi
++	return "$status"
++}
++
++# Sends SIGTERM, then waits until the program has released the camera and LEDs.
++stop() {
++	printf 'Stopping %s: ' "$DAEMON"
++	start-stop-daemon --stop --pidfile "$PIDFILE" --exec "/usr/bin/$DAEMON"
++	status=$?
++	if [ "$status" -eq 0 ]; then
++		echo "OK"
++	else
++		echo "FAIL"
++		return "$status"
++	fi
++	while start-stop-daemon --stop --test --quiet --pidfile "$PIDFILE" \
++		--exec "/usr/bin/$DAEMON"; do
++		sleep 0.1
++	done
++	rm -f "$PIDFILE"
++	return "$status"
++}
++
++restart() {
++	stop
++	start
++}
++
++case "$1" in
++	start|stop|restart)
++		"$1";;
++	reload)
++		# Restart, since there is no true "reload" feature.
++		restart;;
++	*)
++		echo "Usage: $0 {start|stop|restart|reload}"
++		exit 1
++esac
+diff --git a/package/embproj/embproj.mk b/package/embproj/embproj.mk
+new file mode 100644
+index 00000000..6872b0a3
+--- /dev/null
++++ b/package/embproj/embproj.mk
+@@ -0,0 +1,29 @@
++################################################################################
++#
++# embproj
++#
++################################################################################
++
++# The source is the git tag v$(EMBPROJ_VERSION) of the repository.
++EMBPROJ_VERSION = 1.0
++EMBPROJ_SITE = $(call github,almoggiat,VideDigitos,v$(EMBPROJ_VERSION))
++EMBPROJ_DEPENDENCIES = host-pkgconf libcamera libgpiod opencv4
++
++# Used only when local.mk sets EMBPROJ_OVERRIDE_SRCDIR to a local clone.
++EMBPROJ_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = --exclude /build
++
++define EMBPROJ_BUILD_CMDS
++	$(TARGET_MAKE_ENV) $(MAKE) $(TARGET_CONFIGURE_OPTS) -C $(@D)
++endef
++
++define EMBPROJ_INSTALL_TARGET_CMDS
++	$(TARGET_MAKE_ENV) $(MAKE) $(TARGET_CONFIGURE_OPTS) -C $(@D) \
++		DESTDIR=$(TARGET_DIR) install
++endef
++
++define EMBPROJ_INSTALL_INIT_SYSV
++	$(INSTALL) -D -m 0755 $(EMBPROJ_PKGDIR)/S99embproj \
++		$(TARGET_DIR)/etc/init.d/S99embproj
++endef
++
++$(eval $(generic-package))
+diff --git a/package/libcamera/Config.in b/package/libcamera/Config.in
+index 74b861b4..5f7de513 100644
+--- a/package/libcamera/Config.in
++++ b/package/libcamera/Config.in
+@@ -68,6 +68,14 @@ config BR2_PACKAGE_LIBCAMERA_PIPELINE_MALI_C55
+ 	help
+ 	  Pipeline for Arm Mali-C55 ISP.
+ 
++config BR2_PACKAGE_LIBCAMERA_PIPELINE_RPI_PISP
++    bool "rpi/pisp pipeline"
++    depends on BR2_arm || BR2_aarch64
++    select BR2_PACKAGE_LIBCAMERA_HAS_PIPELINE
++    select BR2_PACKAGE_LIBPISP
++    help
++      Camera pipeline for Raspberry Pi 5.
++
+ config BR2_PACKAGE_LIBCAMERA_PIPELINE_RPI_VC4
+ 	bool "rpi/vc4 pipeline"
+ 	depends on BR2_arm || BR2_aarch64
+diff --git a/package/libcamera/libcamera.hash b/package/libcamera/libcamera.hash
+index d1d75765..84abd66f 100644
+--- a/package/libcamera/libcamera.hash
++++ b/package/libcamera/libcamera.hash
+@@ -1,5 +1,4 @@
+ # Locally computed
+-sha256  7c5728f6a51d717542cfdd2ff368ac78fa2e50e8a7360a38bb37952e9293e008  libcamera-v0.7.1-git4.tar.gz
+ 
+ # license files
+ sha256  fd38b2c053c0cce46d9c5ef3545a6e34d157a240ba99c9b8dca5d37a8147da6c  LICENSES/BSD-2-Clause.txt
+@@ -11,3 +10,4 @@ sha256  606aa26338f69ce178f1cbc648b7574aec4b5bbaeb20f4df36ff49010cb8fbbd  LICENS
+ sha256  1ccf09bf2f598308df4bed9cd8e9657dc5cd0973d2800318f2e241486e2edf3f  LICENSES/LGPL-2.1-or-later.txt
+ sha256  3f9e477523febab58de8b716ccfbcf02e6ef1c8e7728953905e8558637abe2a9  LICENSES/Linux-syscall-note.txt
+ sha256  8f25018489d6fe0dec34a352314c38dc146247b7de65735790f4398a92afa84b  LICENSES/MIT.txt
++sha256  d3078e70e73f9811ffe3c780a75a787544a95c64dbb2c85e916fde87896b3ec6  libcamera-0.7.1+rpt20260609.tar.xz
+diff --git a/package/libcamera/libcamera.mk b/package/libcamera/libcamera.mk
+index 256909eb..5099c006 100644
+--- a/package/libcamera/libcamera.mk
++++ b/package/libcamera/libcamera.mk
+@@ -4,9 +4,9 @@
+ #
+ ################################################################################
+ 
+-LIBCAMERA_SITE = https://gitlab.freedesktop.org/camera/libcamera.git
+-LIBCAMERA_VERSION = v0.7.1
+-LIBCAMERA_SITE_METHOD = git
++LIBCAMERA_SITE = https://github.com/raspberrypi/libcamera/releases/download/v$(LIBCAMERA_VERSION)
++LIBCAMERA_VERSION = 0.7.1+rpt20260609
++LIBCAMERA_SOURCE = libcamera-$(LIBCAMERA_VERSION).tar.xz
+ LIBCAMERA_DEPENDENCIES = \
+ 	host-openssl \
+ 	host-pkgconf \
+@@ -60,6 +60,11 @@ LIBCAMERA_PIPELINES-$(BR2_PACKAGE_LIBCAMERA_PIPELINE_RPI_VC4) += rpi/vc4
+ LIBCAMERA_PIPELINES-$(BR2_PACKAGE_LIBCAMERA_PIPELINE_SIMPLE) += simple
+ LIBCAMERA_PIPELINES-$(BR2_PACKAGE_LIBCAMERA_PIPELINE_UVCVIDEO) += uvcvideo
+ LIBCAMERA_PIPELINES-$(BR2_PACKAGE_LIBCAMERA_PIPELINE_VIMC) += vimc
++LIBCAMERA_PIPELINES-$(BR2_PACKAGE_LIBCAMERA_PIPELINE_RPI_PISP) += rpi/pisp
++
++ifeq ($(BR2_PACKAGE_LIBCAMERA_PIPELINE_RPI_PISP),y)
++LIBCAMERA_DEPENDENCIES += libpisp
++endif
+ 
+ LIBCAMERA_CONF_OPTS += -Dpipelines=$(subst $(space),$(comma),$(LIBCAMERA_PIPELINES-y))
+ 
+diff --git a/package/libpisp/Config.in b/package/libpisp/Config.in
+new file mode 100644
+index 00000000..30df8e04
+--- /dev/null
++++ b/package/libpisp/Config.in
+@@ -0,0 +1,12 @@
++config BR2_PACKAGE_LIBPISP
++    bool "libpisp"
++    depends on BR2_TOOLCHAIN_GCC_AT_LEAST_10
++    depends on BR2_INSTALL_LIBSTDCPP
++    depends on BR2_TOOLCHAIN_HAS_THREADS
++    depends on BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_0
++    depends on !BR2_STATIC_LIBS
++    select BR2_PACKAGE_JSON_FOR_MODERN_CPP
++    help
++      Raspberry Pi Image Signal Processor library.
++
++      https://github.com/raspberrypi/libpisp
+diff --git a/package/libpisp/compat/linux/dma-heap.h b/package/libpisp/compat/linux/dma-heap.h
+new file mode 100644
+index 00000000..a4cf716a
+--- /dev/null
++++ b/package/libpisp/compat/linux/dma-heap.h
+@@ -0,0 +1,53 @@
++/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
++/*
++ * DMABUF Heaps Userspace API
++ *
++ * Copyright (C) 2011 Google, Inc.
++ * Copyright (C) 2019 Linaro Ltd.
++ */
++#ifndef _UAPI_LINUX_DMABUF_POOL_H
++#define _UAPI_LINUX_DMABUF_POOL_H
++
++#include <linux/ioctl.h>
++#include <linux/types.h>
++
++/**
++ * DOC: DMABUF Heaps Userspace API
++ */
++
++/* Valid FD_FLAGS are O_CLOEXEC, O_RDONLY, O_WRONLY, O_RDWR */
++#define DMA_HEAP_VALID_FD_FLAGS (O_CLOEXEC | O_ACCMODE)
++
++/* Currently no heap flags */
++#define DMA_HEAP_VALID_HEAP_FLAGS (0ULL)
++
++/**
++ * struct dma_heap_allocation_data - metadata passed from userspace for
++ *                                      allocations
++ * @len:		size of the allocation
++ * @fd:			will be populated with a fd which provides the
++ *			handle to the allocated dma-buf
++ * @fd_flags:		file descriptor flags used when allocating
++ * @heap_flags:		flags passed to heap
++ *
++ * Provided by userspace as an argument to the ioctl
++ */
++struct dma_heap_allocation_data {
++	__u64 len;
++	__u32 fd;
++	__u32 fd_flags;
++	__u64 heap_flags;
++};
++
++#define DMA_HEAP_IOC_MAGIC		'H'
++
++/**
++ * DOC: DMA_HEAP_IOCTL_ALLOC - allocate memory from pool
++ *
++ * Takes a dma_heap_allocation_data struct and returns it with the fd field
++ * populated with the dmabuf handle of the allocation.
++ */
++#define DMA_HEAP_IOCTL_ALLOC	_IOWR(DMA_HEAP_IOC_MAGIC, 0x0,\
++				      struct dma_heap_allocation_data)
++
++#endif /* _UAPI_LINUX_DMABUF_POOL_H */
+diff --git a/package/libpisp/libpisp.hash b/package/libpisp/libpisp.hash
+new file mode 100644
+index 00000000..80d25f12
+--- /dev/null
++++ b/package/libpisp/libpisp.hash
+@@ -0,0 +1 @@
++sha256  24d0d68148767e80cc1ac9f8e3278e68dc6e229448139c8efcee38061f434b4f  libpisp-1.5.0.tar.xz
+diff --git a/package/libpisp/libpisp.mk b/package/libpisp/libpisp.mk
+new file mode 100644
+index 00000000..24c5dd58
+--- /dev/null
++++ b/package/libpisp/libpisp.mk
+@@ -0,0 +1,18 @@
++LIBPISP_VERSION = 1.5.0
++LIBPISP_SITE = https://github.com/raspberrypi/libpisp/releases/download/v$(LIBPISP_VERSION)
++LIBPISP_SOURCE = libpisp-$(LIBPISP_VERSION).tar.xz
++
++LIBPISP_LICENSE = BSD-2-Clause
++LIBPISP_LICENSE_FILES = LICENSE
++
++LIBPISP_INSTALL_STAGING = YES
++
++LIBPISP_DEPENDENCIES = host-pkgconf json-for-modern-cpp
++
++LIBPISP_CONF_OPTS = \
++    -Dauto_features=disabled \
++    -Dlogging=disabled
++
++LIBPISP_CXXFLAGS = $(TARGET_CXXFLAGS) -I$(TOPDIR)/package/libpisp/compat
++
++$(eval $(meson-package))
