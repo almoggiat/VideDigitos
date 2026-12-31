@@ -104,7 +104,7 @@ digit blinks and the remaining pixels are off.
 
 - A gesture counts after 5 camera images in a row.
 - A fist is the resting pose and enters nothing.
-- After every state change, make a fist before the next gesture.
+- After a state change, a gesture that is still held is ignored until you make a fist or show a different number.
 - Different digits can follow each other directly. To repeat the same digit,
   make a fist in between.
 
