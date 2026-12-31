@@ -37,8 +37,9 @@ using LedPixels = std::array<Pixel, LED_PIXEL_COUNT>; // top to bottom
 bool is_password_entry(LedCommand command);
 
 // In password modes the current digit is returned lit. The LED thread
-// blinks it.
+// blinks it. one_color is the color of the binary 1 in all other modes.
 LedPixels led_translation(
     LedCommand command,
-    int password_index = 0
+    int password_index = 0,
+    Pixel one_color = G
 );

@@ -19,13 +19,15 @@ to the system log.
 ## Hardware
 
 - Raspberry Pi 5
-- CSI (ribbon cable) camera: **TODO: camera model**
+- CSI (ribbon cable) camera: Raspberry Pi Camera Module 2 NoIR (IMX219), lit by infrared LEDs
 - Four red/green pixels with four anodes and two shared cathodes, on six GPIO
   pins. The pins are listed in `inc/led_config.hpp`.
 
 ## Using it
 
-1. After boot the system calibrates. Hold a closed fist in front of the camera.
+1. After boot the system calibrates. Hold a closed fist in front of the camera
+   until the top LED turns yellow. Take the hand away until all LEDs are red.
+   Put the fist back in about the same place until the main menu appears.
 2. In the main menu, show 2 fingers to set a password. Once a password is
    saved, 1 finger enters it and 2 fingers change it.
 3. A password is four digits from 1 to 5. A fist is the resting pose and enters
@@ -70,6 +72,7 @@ before a reboot.
 | File | Contents |
 |---|---|
 | `0_calibration.bmp` | The camera image that was used for calibration |
+| `0_empty.bmp` | The empty scene from calibration phase 2 |
 | `*_range.bmp` | The camera image with the calibration range in blue |
 | `*_border.bmp` | The extracted hand border in yellow, over the range in blue |
 
@@ -77,11 +80,14 @@ The file name also shows the result, such as `2_fingers_3_range.bmp`.
 
 ## State guide
 
-LEDs are listed from top to bottom: 🔴 is 0, 🟢 is 1.
+LEDs are listed from top to bottom: 🔴 is 0, 🟢 is 1. The three calibration
+phases share the value 8, and only the color of its 1 changes.
 
 | State | LEDs | Gestures | Next state |
 |---|---|---|---|
-| `CALIBRATION` | 🟢🔴🔴🔴 (8) | Hold a closed fist | Main menu |
+| `CALIBRATION` | 🟢🔴🔴🔴 (8) | Hold a closed fist | `CALIBRATION_REMOVE_FIST` |
+| `CALIBRATION_REMOVE_FIST` | 🟡🔴🔴🔴 (8) | Take the hand out of view | `CALIBRATION_REPLACE_FIST` |
+| `CALIBRATION_REPLACE_FIST` | 🔴🔴🔴🔴 (8) | Put the fist back in about the same place | Main menu |
 | `MAIN_MENU_NO_SAVED_PASSWORD` | 🔴🔴🟢🔴 (2) | 2 fingers: set a password | `SET_PASSWORD` |
 | `MAIN_MENU_SAVED_PASSWORD` | 🔴🔴🔴🟢 (1) | 1 finger: enter the password<br>2 fingers: change the password | `ENTER_PASSWORD`<br>`ENTER_PASSWORD_BEFORE_SETTING_PASSWORD` |
 | `SET_PASSWORD` | Yellow progress | Four digits, 1 to 5 | Main menu, password saved |
@@ -101,6 +107,15 @@ digit blinks and the remaining pixels are off.
 - After every state change, make a fist before the next gesture.
 - Different digits can follow each other directly. To repeat the same digit,
   make a fist in between.
+
+### Calibration
+
+1. The first fist fixes the camera's exposure, so later images can be compared.
+2. The image without a hand shows the background. From then on, only pixels that
+   are clearly brighter than the background can belong to the hand.
+3. The returned fist sets the palm area that raised fingers are compared with.
+
+Phases 2 and 3 go back to phase 1 after 20 seconds.
 
 ### ESC menu
 
@@ -145,9 +160,16 @@ stateDiagram-v2
     state "Failure" as Bad
     state "ESC menu" as Esc
 
+    state "Calibration: remove the fist" as Remove
+    state "Calibration: put the fist back" as Replace
+
     [*] --> Calibration
-    Calibration --> NoPw: fist, no password saved
-    Calibration --> Saved: fist, password saved
+    Calibration --> Remove: fist
+    Remove --> Replace: hand gone
+    Replace --> NoPw: fist, no password saved
+    Replace --> Saved: fist, password saved
+    Remove --> Calibration: 20 s
+    Replace --> Calibration: 20 s
     NoPw --> Calibration: idle 60 s
     Saved --> Calibration: idle 60 s
     NoPw --> Set: 2 fingers

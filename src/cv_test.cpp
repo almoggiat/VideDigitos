@@ -126,7 +126,7 @@ static bool save_pair(const FingerDetector& detector, const cv::Mat& image,
 
     return write_bmp(path + "_range.bmp", draw_range(image, range)) &&
            write_bmp(path + "_border.bmp",
-                     draw_border(range, FingerDetector::handBorder(image)));
+                     draw_border(range, detector.handBorder(image)));
 }
 
 static void stop_after_error()
@@ -158,7 +158,8 @@ static void pack_folder()
     }
 }
 
-void cv_test_start(const FingerDetector& detector, const cv::Mat& image)
+void cv_test_start(const FingerDetector& detector, const cv::Mat& image,
+                   const cv::Mat& empty_image)
 {
     // Calibrated again before the previous set was complete.
     if (active)
@@ -173,6 +174,7 @@ void cv_test_start(const FingerDetector& detector, const cv::Mat& image)
 
     if (mkdir(folder.c_str(), 0755) != 0 ||
         !write_bmp(folder + "/0_calibration.bmp", image) ||
+        !write_bmp(folder + "/0_empty.bmp", empty_image) ||
         !save_pair(detector, image, "0_calibration"))
     {
         stop_after_error();

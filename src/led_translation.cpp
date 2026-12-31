@@ -23,7 +23,8 @@ bool is_password_entry(LedCommand command)
 
 LedPixels led_translation(
     LedCommand command,
-    int password_index)
+    int password_index,
+    Pixel one_color)
 {
     LedPixels pixels{};
 
@@ -40,7 +41,7 @@ LedPixels led_translation(
         else
         {
             // Binary value, MSB at the top.
-            pixels[i] = (value >> (LED_PIXEL_COUNT - 1 - i)) & 1 ? G : R;
+            pixels[i] = (value >> (LED_PIXEL_COUNT - 1 - i)) & 1 ? one_color : R;
         }
     }
 

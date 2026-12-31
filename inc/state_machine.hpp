@@ -2,7 +2,9 @@
 
 enum class State
 {
-    CALIBRATION,
+    CALIBRATION,              // phase 1: hold a fist
+    CALIBRATION_REMOVE_FIST,  // phase 2: take the hand away
+    CALIBRATION_REPLACE_FIST, // phase 3: put the fist back
     MAIN_MENU_NO_SAVED_PASSWORD,
     MAIN_MENU_SAVED_PASSWORD,
     SET_PASSWORD,

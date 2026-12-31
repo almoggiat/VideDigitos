@@ -9,7 +9,7 @@
 ## What the patch is based on
 
 - Buildroot package: `rpi-buildroot-2026.08`, as received in the course
-- Received from: **TODO: link or name of the file you were given**
+- Received from: `rpi-buildroot-2026.08.tar.gz`, provided in the course
 - Configuration: `trn_raspberrypi5_defconfig`
 
 ## What the patch changes

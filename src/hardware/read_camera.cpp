@@ -3,6 +3,7 @@
 #include "threads.hpp"
 
 #include <libcamera/libcamera.h>
+#include <libcamera/control_ids.h>
 #include <libcamera/formats.h>
 #include <libcamera/property_ids.h>
 #include <opencv2/imgproc.hpp>
@@ -44,6 +45,18 @@ struct MappedBuffer
     size_t image_length;
 };
 
+// The settings that decide how bright an image is.
+struct Exposure
+{
+    int time_us = 0;
+    float gain = 0;
+    float color_gains[2] = {0, 0}; // red, blue
+};
+
+// Outside the driver, so they survive a restart of the camera thread.
+static bool exposure_fixed = false;
+static Exposure fixed_exposure;
+
 // Everything between camera_init and camera_release.
 class CameraDriver
 {
@@ -53,6 +66,7 @@ public:
 
     bool start();
     bool read(cv::Mat& image);
+    void change_exposure();
 
 private:
     void request_completed(Request* request);
@@ -72,6 +86,9 @@ private:
     bool started = false;
     int frames_to_skip = CAMERA_SETTLE_FRAMES;
 
+    Exposure last_exposure; // of the last image
+    bool exposure_changed = false; // send the new setting to the camera
+
     // Filled by the libcamera thread, protected by queue_mutex.
     pthread_mutex_t queue_mutex;
     pthread_cond_t queue_ready;
@@ -84,6 +101,20 @@ static bool fail(const char* reason)
 {
     fprintf(stderr, "Camera: %s\n", reason);
     return false;
+}
+
+// Adds the current exposure setting to the controls for the camera.
+static void set_exposure_controls(ControlList& list)
+{
+    list.set(controls::AeEnable, !exposure_fixed);
+    list.set(controls::AwbEnable, !exposure_fixed);
+
+    if (exposure_fixed)
+    {
+        list.set(controls::ExposureTime, fixed_exposure.time_us);
+        list.set(controls::AnalogueGain, fixed_exposure.gain);
+        list.set(controls::ColourGains, fixed_exposure.color_gains);
+    }
 }
 
 CameraDriver::CameraDriver()
@@ -230,7 +261,10 @@ bool CameraDriver::start()
     camera->requestCompleted.connect(this, &CameraDriver::request_completed);
     connected = true;
 
-    if (camera->start() < 0)
+    ControlList start_controls(camera->controls());
+    set_exposure_controls(start_controls);
+
+    if (camera->start(&start_controls) < 0)
     {
         return fail("failed to start the camera");
     }
@@ -348,6 +382,20 @@ bool CameraDriver::copy_image(FrameBuffer* buffer, cv::Mat& image)
     return true;
 }
 
+// Called with the new value of exposure_fixed already set.
+void CameraDriver::change_exposure()
+{
+    if (exposure_fixed)
+    {
+        fixed_exposure = last_exposure;
+
+        log_event("CAMERA exposure fixed at %d us, gain %.1f",
+                  fixed_exposure.time_us, fixed_exposure.gain);
+    }
+
+    exposure_changed = true;
+}
+
 bool CameraDriver::read(cv::Mat& image)
 {
     struct timespec deadline;
@@ -387,8 +435,28 @@ bool CameraDriver::read(cv::Mat& image)
 
         const bool copied = use && copy_image(buffer, image);
 
+        // Remember the exposure of this image, for camera_fix_exposure.
+        const ControlList& metadata = request->metadata();
+        const auto color_gains = metadata.get(controls::ColourGains);
+
+        last_exposure.time_us = metadata.get(controls::ExposureTime).value_or(0);
+        last_exposure.gain = metadata.get(controls::AnalogueGain).value_or(0);
+
+        if (color_gains)
+        {
+            last_exposure.color_gains[0] = (*color_gains)[0];
+            last_exposure.color_gains[1] = (*color_gains)[1];
+        }
+
         // The image was copied, so the buffer can be filled again.
         request->reuse(Request::ReuseBuffers);
+
+        // The camera keeps the setting, so one request is enough.
+        if (exposure_changed)
+        {
+            set_exposure_controls(request->controls());
+            exposure_changed = false;
+        }
 
         if (camera->queueRequest(request) < 0)
         {
@@ -425,4 +493,13 @@ void camera_release()
 bool read_camera(cv::Mat& image)
 {
     return driver->read(image);
+}
+
+void camera_fix_exposure(bool fixed)
+{
+    if (fixed != exposure_fixed)
+    {
+        exposure_fixed = fixed;
+        driver->change_exposure();
+    }
 }

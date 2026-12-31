@@ -10,3 +10,8 @@ void camera_release();
 // Read the next image as CV_8UC3 in B, G, R order. Returns false on failure,
 // or when no usable image arrives within CAMERA_FRAME_TIMEOUT_MS.
 bool read_camera(cv::Mat& image);
+
+// true: keep the exposure and colors of the last image from now on, also after
+// the camera is reopened. The next images may still be a little different.
+// false: let the camera choose them automatically again.
+void camera_fix_exposure(bool fixed);

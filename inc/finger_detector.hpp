@@ -29,6 +29,33 @@
 #define FD_MIN_HAND_CONTRAST                60.0
 #define FD_OTSU_SCALE                       0.5
 
+// Once the empty scene is known, only pixels that are brighter than it by at
+// least this much can belong to the hand. This removes light on the background.
+#define FD_BACKGROUND_MARGIN                15
+
+// A pixel counts as changed if its brightness differs by more than this.
+#define FD_CHANGED_PIXEL                    25
+
+// Two images show the same still scene if their mean brightness difference is
+// at most this, and their correlation at least this. The correlation is the
+// covariance of the two images divided by both standard deviations: 1.0 means
+// the same picture. Only camera noise is allowed here.
+#define FD_STILL_MAX_MEAN                   2.0
+#define FD_STILL_MIN_CORRELATION            0.97
+
+// The same for a fist that came back to about the same place. Much looser, so
+// that the fist may be about 40 pixels away from where it was.
+#define FD_SAME_FIST_MAX_MEAN               30.0
+#define FD_SAME_FIST_MIN_CORRELATION        0.70
+
+// Added to the covariance and to the variances. In a dark, empty scene only
+// noise is left, and the correlation of noise would be close to 0.
+#define FD_CORRELATION_NOISE                29.0
+
+// Without the hand the image is clearly darker than with it. A hand that only
+// moved changes many pixels too, but hardly the average brightness.
+#define FD_EMPTY_MAX_BRIGHTNESS             0.85
+
 // Add darkness beyond the camera edges so a contour touching the frame
 // can be followed around the visible border and back into the image.
 //purpose is for the travesal over the edge to continue if you reach the border
@@ -72,6 +99,19 @@
 #define FD_ESC                              27
 #define FD_MAX_FINGERS                      5
 
+// Comparison of the brightness of an image and a reference, over all pixels.
+struct ImageDelta {
+    double mean;        // average difference
+    double correlation; // covariance / (both standard deviations)
+    double changed;     // fraction of the pixels that changed clearly
+    double brightness;  // average brightness, 1.0 = same as the reference
+
+    bool within(double maxMean, double minCorrelation) const
+    {
+        return mean <= maxMean && correlation >= minCorrelation;
+    }
+};
+
 // ============================ DETECTOR ============================
 // One instance per camera/CV thread. No GUI, camera, or password logic.
 // The input image is never modified.
@@ -85,7 +125,15 @@ public:
     // ESC can be recognized before calibration.
     int detect(const cv::Mat& image) const;
 
-    void reset();
+    // Shows the detector the scene without a hand, so it can ignore the
+    // background. An empty image removes the background again.
+    void setBackground(const cv::Mat& image);
+
+    // Both images must have the same size.
+    static ImageDelta compareImages(const cv::Mat& image,
+                                    const cv::Mat& reference);
+
+    void reset(); // keeps the background
     bool isCalibrated() const { return calibrated_; }
 
     // Debug helpers: coords are relative to the ORIGINAL image.
@@ -95,7 +143,7 @@ public:
 
 #ifdef CV_TEST_MODE
     // The hand border that detect() follows. Empty if none was found.
-    static std::vector<cv::Point> handBorder(const cv::Mat& image);
+    std::vector<cv::Point> handBorder(const cv::Mat& image) const;
 #endif
 
 private:
@@ -103,9 +151,10 @@ private:
 
     static bool isValidImage(const cv::Mat& image);
     static bool isEscape(const cv::Mat& image);
+    static cv::Mat brightness(const cv::Mat& image);
     static bool separateHand(cv::Mat& red);
     static void customClosing(cv::Mat& edges);
-    static Contour findHandContour(const cv::Mat& image);
+    Contour findHandContour(const cv::Mat& image) const;
     static double quantile(std::vector<double> values, double fraction);
     static cv::Point2f meanPoint(const Contour& points);
 
@@ -114,6 +163,7 @@ private:
     cv::Point2f center_; // padded-image coordinates
     double radius_ = 0.0;
     cv::Mat palmMask_;  // padded-image coordinates
+    cv::Mat background_; // brightness of the empty scene, or empty
     cv::Mat outsideDistance_; // distance to accepted palm area, in px
 };
 

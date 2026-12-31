@@ -12,6 +12,10 @@ const char* state_name(State state)
     {
         case State::CALIBRATION:
             return "CALIBRATION";
+        case State::CALIBRATION_REMOVE_FIST:
+            return "CALIBRATION_REMOVE_FIST";
+        case State::CALIBRATION_REPLACE_FIST:
+            return "CALIBRATION_REPLACE_FIST";
         case State::MAIN_MENU_NO_SAVED_PASSWORD:
             return "MAIN_MENU_NO_SAVED_PASSWORD";
         case State::MAIN_MENU_SAVED_PASSWORD:

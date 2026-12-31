@@ -3,6 +3,7 @@
 #include "finger_detector.hpp"
 #include "read_camera.hpp"
 #include "cv_test.hpp"
+#include "log.hpp"
 
 #include <opencv2/core.hpp>
 #include <pthread.h>
@@ -17,6 +18,12 @@ constexpr int INPUT_IDLE_TIMEOUT_SECONDS = 30;
 // 0 switches this off.
 constexpr int MAIN_MENU_IDLE_TIMEOUT_SECONDS = 60;
 
+// Images in a row that calibration phases 2 and 3 need (about 1 second).
+constexpr int CALIBRATION_PHASE_FRAMES = 30;
+
+// Calibration phases 2 and 3 go back to phase 1 after this time.
+constexpr int CALIBRATION_PHASE_TIMEOUT_SECONDS = 20;
+
 // Accepts a gesture after it was seen in FRAMES_THRESHOLD images in a row.
 struct GestureFilter
 {
@@ -28,6 +35,10 @@ struct GestureFilter
 
 // Outside the thread, so the calibration survives a restart of the thread.
 static FingerDetector detector;
+
+// Calibration images: the fist of phase 1 and the empty scene of phase 2.
+static cv::Mat fist_image;
+static cv::Mat empty_image;
 
 // Returns the gesture once when it is confirmed, and FD_INVALID otherwise.
 // Until a fist is confirmed, only the fist and ESC are returned. This keeps
@@ -125,6 +136,7 @@ void* camera_thread(void* arg)
     cv::Mat image;
     GestureFilter filter;
     int calibrated_images = 0;
+    ImageDelta from_fist{};
     long long last_activity_ms = monotonic_ms();
 
     State state;
@@ -164,18 +176,99 @@ void* camera_thread(void* arg)
         heartbeat(worker);
 
         // 4. Calibration uses the image directly
+        // Phase 1: a fist is held still.
         if (state == State::CALIBRATION)
         {
+            // The background of an earlier calibration is no longer valid.
+            detector.setBackground(cv::Mat());
+
             calibrated_images =
                 detector.calibrate(image) ? calibrated_images + 1 : 0;
 
+            // Fix the exposure halfway, so that the fist image is already
+            // taken with it. Otherwise the camera would brighten the image
+            // when the hand leaves, and the images could not be compared.
+            camera_fix_exposure(calibrated_images >= CALIBRATION_FRAMES / 2);
+
             if (calibrated_images >= CALIBRATION_FRAMES)
+            {
+                image.copyTo(fist_image);
+                change_state(state, State::CALIBRATION_REMOVE_FIST);
+            }
+
+            continue;
+        }
+
+        // Phase 2: the fist is gone and the image no longer changes.
+        if (state == State::CALIBRATION_REMOVE_FIST)
+        {
+            from_fist = FingerDetector::compareImages(image, fist_image);
+
+            const bool still =
+                image.size() == empty_image.size() &&
+                FingerDetector::compareImages(image, empty_image)
+                    .within(FD_STILL_MAX_MEAN, FD_STILL_MIN_CORRELATION);
+
+            const bool fist_gone =
+                from_fist.changed >= FD_MIN_FIST_AREA_FRACTION &&
+                from_fist.brightness <= FD_EMPTY_MAX_BRIGHTNESS;
+
+            if (still && fist_gone)
+            {
+                calibrated_images++;
+            }
+            else
+            {
+                // Compare the next images with this one.
+                calibrated_images = 0;
+                image.copyTo(empty_image);
+            }
+
+            if (calibrated_images >= CALIBRATION_PHASE_FRAMES)
+            {
+                detector.setBackground(empty_image);
+                change_state(state, State::CALIBRATION_REPLACE_FIST);
+                continue;
+            }
+        }
+
+        // Phase 3: the fist is back. The detector calibrates again, now
+        // without the background.
+        if (state == State::CALIBRATION_REPLACE_FIST)
+        {
+            from_fist = FingerDetector::compareImages(image, fist_image);
+
+            const bool same_fist = from_fist.within(
+                FD_SAME_FIST_MAX_MEAN, FD_SAME_FIST_MIN_CORRELATION);
+
+            calibrated_images = same_fist && detector.calibrate(image)
+                ? calibrated_images + 1 : 0;
+
+            if (calibrated_images >= CALIBRATION_PHASE_FRAMES)
             {
                 change_state(state, main_menu);
 
 #ifdef CV_TEST_MODE
-                cv_test_start(detector, image);
+                cv_test_start(detector, image, empty_image);
 #endif
+                continue;
+            }
+        }
+
+        // Start over if phase 2 or 3 takes too long. The log shows how much
+        // the last image differed from the fist image.
+        if (state == State::CALIBRATION_REMOVE_FIST ||
+            state == State::CALIBRATION_REPLACE_FIST)
+        {
+            if (monotonic_ms() - last_activity_ms >=
+                CALIBRATION_PHASE_TIMEOUT_SECONDS * 1000LL)
+            {
+                log_event("CALIBRATION timeout, difference from the fist: "
+                          "mean %.1f, correlation %.2f, changed %.2f, "
+                          "brightness %.2f",
+                          from_fist.mean, from_fist.correlation,
+                          from_fist.changed, from_fist.brightness);
+                change_state(state, State::CALIBRATION);
             }
 
             continue;

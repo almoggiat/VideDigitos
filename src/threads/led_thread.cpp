@@ -85,6 +85,8 @@ static LedCommand choose_command(State state)
     switch (state)
     {
         case State::CALIBRATION:
+        case State::CALIBRATION_REMOVE_FIST:
+        case State::CALIBRATION_REPLACE_FIST:
             return LedCommand::CALIBRATION;
 
         case State::MAIN_MENU_NO_SAVED_PASSWORD:
@@ -113,6 +115,26 @@ static LedCommand choose_command(State state)
     }
 
     return LedCommand::SYSTEM_ERROR;
+}
+
+// The three calibration phases show the same binary value. Only the color of
+// the 1 tells them apart. In the last phase all four pixels are red.
+static Pixel choose_one_color(LedCommand command, State state)
+{
+    if (command == LedCommand::CALIBRATION)
+    {
+        if (state == State::CALIBRATION_REMOVE_FIST)
+        {
+            return Y;
+        }
+
+        if (state == State::CALIBRATION_REPLACE_FIST)
+        {
+            return R;
+        }
+    }
+
+    return G;
 }
 
 // Create and start the periodic blink timer, without signal notifications.
@@ -187,7 +209,8 @@ void* led_thread(void* arg)
         // 4. Determine what should be displayed.
         const LedCommand command = choose_command(state);
 
-        LedPixels pixels = led_translation(command, index);
+        LedPixels pixels = led_translation(
+            command, index, choose_one_color(command, state));
 
         // 5. Blink the current digit: lit for the first half of the period.
         struct itimerspec blink_spec{};

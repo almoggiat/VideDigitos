@@ -55,6 +55,55 @@ bool FingerDetector::isEscape(const cv::Mat& image)
     return fraction >= FD_ESC_BLACK_FRACTION;
 }
 
+// The channel used for hand recognition, with the sensor noise smoothed.
+cv::Mat FingerDetector::brightness(const cv::Mat& image)
+{
+    cv::Mat red;
+    cv::extractChannel(image, red, FD_RED_CHANNEL_INDEX);
+    cv::GaussianBlur(red, red,
+                     cv::Size(FD_GAUSSIAN_KERNEL_SIZE,
+                              FD_GAUSSIAN_KERNEL_SIZE),
+                     FD_GAUSSIAN_SIGMA);
+    return red;
+}
+
+ImageDelta FingerDetector::compareImages(const cv::Mat& image,
+                                         const cv::Mat& reference)
+{
+    const cv::Mat a = brightness(image);
+    const cv::Mat b = brightness(reference);
+
+    cv::Mat difference;
+    cv::absdiff(a, b, difference);
+
+    cv::Scalar meanA, meanB, stddevA, stddevB;
+    cv::meanStdDev(a, meanA, stddevA);
+    cv::meanStdDev(b, meanB, stddevB);
+
+    // Covariance: mean of the products minus the product of the means.
+    const double covariance =
+        a.dot(b) / static_cast<double>(a.total()) - meanA[0] * meanB[0];
+
+    const double correlation =
+        (covariance + FD_CORRELATION_NOISE)
+        / (stddevA[0] * stddevB[0] + FD_CORRELATION_NOISE);
+
+    const double changed =
+        static_cast<double>(cv::countNonZero(difference > FD_CHANGED_PIXEL))
+        / static_cast<double>(difference.total());
+
+    return {cv::mean(difference)[0], correlation, changed,
+            meanA[0] / std::max(meanB[0], 1.0)};
+}
+
+void FingerDetector::setBackground(const cv::Mat& image)
+{
+    if (image.empty())
+        background_.release();
+    else
+        background_ = brightness(image);
+}
+
 // Turns the hand white and everything else black.
 // Returns false if the image has no clear bright object.
 bool FingerDetector::separateHand(cv::Mat& red)
@@ -95,20 +144,22 @@ void FingerDetector::customClosing(cv::Mat& edges)
               cv::Point(-1, -1), FD_EDGE_CLOSE_ITERATIONS);
 }
 
-FingerDetector::Contour FingerDetector::findHandContour(const cv::Mat& image)
+FingerDetector::Contour FingerDetector::findHandContour(const cv::Mat& image) const
 {
-    // 1. Use ONLY the red channel for hand recognition.
-    cv::Mat red;
-    cv::extractChannel(image, red, FD_RED_CHANNEL_INDEX);
+    // 1. Use ONLY the red channel for hand recognition, without noise.
+    cv::Mat red = brightness(image);
 
-    // 2. Smooth sensor noise, then separate the hand from the background.
+    // Remove everything that is not brighter than the empty scene. A shadow
+    // of the hand is darker than it, so it is removed as well.
+    if (background_.size() == red.size()) {
+        cv::Mat brighter;
+        cv::subtract(red, background_, brighter); // negative becomes 0
+        red.setTo(0, brighter < FD_BACKGROUND_MARGIN);
+    }
+
+    // 2. Separate the hand from the background.
     //    A blurry hand edge or a gray background would otherwise leave
     //    gaps in the Canny edges, or an edge around the whole frame.
-    cv::GaussianBlur(red, red,
-                     cv::Size(FD_GAUSSIAN_KERNEL_SIZE,
-                              FD_GAUSSIAN_KERNEL_SIZE),
-                     FD_GAUSSIAN_SIGMA);
-
     if (!separateHand(red))
         return Contour();
 
@@ -362,7 +413,7 @@ cv::Mat FingerDetector::palmMask() const
 }
 
 #ifdef CV_TEST_MODE
-std::vector<cv::Point> FingerDetector::handBorder(const cv::Mat& image)
+std::vector<cv::Point> FingerDetector::handBorder(const cv::Mat& image) const
 {
     Contour contour = findHandContour(image);
 
