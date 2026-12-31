@@ -7,7 +7,7 @@
 // ======================= TUNABLE PARAMETERS =======================
 
 // Input is CV_8UC3. OpenCV BGR = 2; RGB = 0.
-#define FD_RED_CHANNEL_INDEX                2
+#define FD_RED_CHANNEL_INDEX                0
 
 // ESC: all three color values at a pixel must be <= this value.
 // At least this fraction of the image must satisfy that condition.
@@ -21,6 +21,13 @@
 #define FD_CANNY_HIGH_THRESHOLD             90.0
 #define FD_CANNY_SOBEL_SIZE                 3
 #define FD_CANNY_L2_GRADIENT                true
+
+// Before Canny, the red channel is split into hand (white) and background
+// (black). The split value is chosen per image (Otsu's method).
+// The hand must be brighter than the background by at least this much on
+// average. Otherwise there is no hand, only shadows or noise.
+#define FD_MIN_HAND_CONTRAST                60.0
+#define FD_OTSU_SCALE                       0.5
 
 // Add darkness beyond the camera edges so a contour touching the frame
 // can be followed around the visible border and back into the image.
@@ -38,6 +45,9 @@
 #define FD_MAX_CONTOUR_AREA_FRACTION        0.90
 #define FD_MIN_CONTOUR_POINTS               40
 
+// Calibration only: a smaller contour is a fragment, not a fist.
+#define FD_MIN_FIST_AREA_FRACTION           0.05
+
 
 // Calibration scale factor for the hand
 //consider adding a fixed pixels addition
@@ -46,7 +56,7 @@
 
 // Retain the calibrated fist and forearm silhouette as well as the
 // circular palm area. Dilation tolerates slight motion/palm expansion.
-#define FD_CALIBRATION_MASK_MARGIN_PX       5
+#define FD_CALIBRATION_MASK_MARGIN_PX       25
 
 // A contiguous excursion outside the palm area is one finger if both
 // its contour point count and maximum depth meet these thresholds.
@@ -83,11 +93,17 @@ public:
     double palmRadius() const { return radius_; }
     cv::Mat palmMask() const; // CV_8UC1 copy; white means inside palm area.
 
+#ifdef CV_TEST_MODE
+    // The hand border that detect() follows. Empty if none was found.
+    static std::vector<cv::Point> handBorder(const cv::Mat& image);
+#endif
+
 private:
     using Contour = std::vector<cv::Point>;
 
     static bool isValidImage(const cv::Mat& image);
     static bool isEscape(const cv::Mat& image);
+    static bool separateHand(cv::Mat& red);
     static void customClosing(cv::Mat& edges);
     static Contour findHandContour(const cv::Mat& image);
     static double quantile(std::vector<double> values, double fraction);

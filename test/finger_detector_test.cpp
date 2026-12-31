@@ -37,6 +37,15 @@ static cv::Mat makeHand(int fingers, bool touching = false, bool clipped = false
     return image;
 }
 
+// The same hand as the camera sees it: gray background, blurry hand edge.
+static cv::Mat makeCameraHand(int fingers)
+{
+    cv::Mat image;
+    cv::max(makeHand(fingers), cv::Scalar::all(46), image);
+    cv::GaussianBlur(image, image, cv::Size(), 6.0);
+    return image;
+}
+
 static int failures = 0;
 
 static void check(const std::string& name, int actual, int expected)
@@ -97,6 +106,25 @@ int main()
     check("other image size is invalid",
           detector.detect(cv::Mat(HEIGHT / 2, WIDTH, CV_8UC3, handColor())),
           FD_INVALID);
+
+    check("blurry fist on gray calibrates",
+          detector.calibrate(makeCameraHand(0)), true);
+
+    for (int fingers = 0; fingers <= 3; ++fingers) {
+        check(std::to_string(fingers) + " fingers, blurry on gray",
+              detector.detect(makeCameraHand(fingers)), fingers);
+    }
+
+    // Images that must not be accepted as a fist.
+    cv::Mat shadow(HEIGHT, WIDTH, CV_8UC3, cv::Scalar::all(46));
+    shadow.colRange(0, WIDTH / 2).setTo(cv::Scalar::all(21));
+    check("shadow does not calibrate", detector.calibrate(shadow), false);
+
+    cv::Mat fragment(HEIGHT, WIDTH, CV_8UC3, cv::Scalar::all(46));
+    cv::rectangle(fragment, cv::Point(270, 250), cv::Point(WIDTH, HEIGHT),
+                  handColor(), cv::FILLED);
+    check("small fragment does not calibrate",
+          detector.calibrate(fragment), false);
 
     detector.reset();
     check("reset removes the calibration", detector.isCalibrated(), false);

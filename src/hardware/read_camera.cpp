@@ -1,8 +1,10 @@
 #include "read_camera.hpp"
+#include "log.hpp"
 #include "threads.hpp"
 
 #include <libcamera/libcamera.h>
 #include <libcamera/formats.h>
+#include <libcamera/property_ids.h>
 #include <opencv2/imgproc.hpp>
 
 #include <pthread.h>
@@ -17,6 +19,14 @@ using namespace libcamera;
 
 #define CAMERA_WIDTH 640
 #define CAMERA_HEIGHT 480
+
+// Sensor mode of the IMX219 that sees the full width of the lens. The image
+// is then scaled down to the size above. Without this, libcamera picks the
+// sensor's own 640x480 mode, which sees only the middle 1280x960 of its
+// 3280x2464 pixels.
+#define SENSOR_WIDTH 1640
+#define SENSOR_HEIGHT 1232
+#define SENSOR_BIT_DEPTH 10
 
 // Longest time read_camera waits for a usable image. Must stay below
 // WORKER_HANG_MS and SHUTDOWN_TIMEOUT_MS (watchdog_thread.cpp).
@@ -162,10 +172,25 @@ bool CameraDriver::start()
     // Memory byte order B, G, R, as the finger detector expects.
     stream_config.pixelFormat = formats::RGB888;
 
+    // Use the full view of the sensor. validate() fails if it has no such mode.
+    SensorConfiguration sensor_config;
+
+    sensor_config.outputSize = {SENSOR_WIDTH, SENSOR_HEIGHT};
+    sensor_config.bitDepth = SENSOR_BIT_DEPTH;
+    config->sensorConfig = sensor_config;
+
     if (config->validate() == CameraConfiguration::Invalid ||
         camera->configure(config.get()) < 0)
     {
         return fail("failed to configure the camera");
+    }
+
+    // The part of the sensor that is in use, in sensor pixels.
+    const auto view = camera->properties().get(properties::ScalerCropMaximum);
+
+    if (view)
+    {
+        log_event("CAMERA view %ux%u", view->width, view->height);
     }
 
     // BGR888 (byte order R, G, B) is converted in copy_image.

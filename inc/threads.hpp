@@ -9,7 +9,12 @@
 #define MSG_SIZE (sizeof(int))
 #define PASSWORD_LENGTH 4
 
+// Sent to the password thread instead of a digit when nothing was entered
+// for too long. Must not be a value that the finger detector returns.
+#define PASSWORD_IDLE_TIMEOUT 100
+
 inline constexpr int FRAMES_THRESHOLD = 5;
+inline constexpr int CALIBRATION_FRAMES = 45;
 
 // Error signals. They are blocked in every thread and received with
 // sigtimedwait, so no handler runs. Real-time signals are queued, so
@@ -56,6 +61,7 @@ extern mqd_t password_queue;
 extern pthread_mutex_t shared_mutex;
 extern bool shutdown_requested;
 extern int password_index;
+extern bool password_exists; // protected by shared_mutex
 
 // Worker threads receive their Worker* as the argument. Returning without
 // having been asked to stop is reported to the watchdog as an error.

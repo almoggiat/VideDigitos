@@ -33,6 +33,13 @@ const char* state_name(State state)
     return "UNKNOWN";
 }
 
+State main_menu_state()
+{
+    return password_exists
+        ? State::MAIN_MENU_SAVED_PASSWORD
+        : State::MAIN_MENU_NO_SAVED_PASSWORD;
+}
+
 void set_state(State new_state)
 {
     log_event("STATE %s -> %s",

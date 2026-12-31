@@ -23,3 +23,7 @@ const char* state_name(State state);
 // The only way to change current_state. shared_mutex must be held.
 // Logs the change and records when it happened.
 void set_state(State new_state);
+
+// The main menu to return to, depending on whether a password is saved.
+// shared_mutex must be held.
+State main_menu_state();

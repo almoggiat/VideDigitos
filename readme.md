@@ -53,13 +53,35 @@ and errors. On the board:
 
 `/var/log` is in RAM, so the log is empty after a reboot.
 
+## CV test mode
+
+A separate build that saves images of what the finger detector sees. In the
+Buildroot directory:
+
+    make embproj-rebuild CV_TEST_MODE=1
+
+The same command without `CV_TEST_MODE=1` builds the normal program again.
+
+After each successful calibration it saves the calibration image, then 5 more
+images 2 seconds apart, and packs them into
+`/tmp/cv_test_<seconds since boot>.tar.gz`. `/tmp` is in RAM, so copy the file
+before a reboot.
+
+| File | Contents |
+|---|---|
+| `0_calibration.bmp` | The camera image that was used for calibration |
+| `*_range.bmp` | The camera image with the calibration range in blue |
+| `*_border.bmp` | The extracted hand border in yellow, over the range in blue |
+
+The file name also shows the result, such as `2_fingers_3_range.bmp`.
+
 ## State guide
 
 LEDs are listed from top to bottom: 🔴 is 0, 🟢 is 1.
 
 | State | LEDs | Gestures | Next state |
 |---|---|---|---|
-| `CALIBRATION` | 🟢🔴🔴🔴 (8) | Hold a closed fist | Main menu, no password |
+| `CALIBRATION` | 🟢🔴🔴🔴 (8) | Hold a closed fist | Main menu |
 | `MAIN_MENU_NO_SAVED_PASSWORD` | 🔴🔴🟢🔴 (2) | 2 fingers: set a password | `SET_PASSWORD` |
 | `MAIN_MENU_SAVED_PASSWORD` | 🔴🔴🔴🟢 (1) | 1 finger: enter the password<br>2 fingers: change the password | `ENTER_PASSWORD`<br>`ENTER_PASSWORD_BEFORE_SETTING_PASSWORD` |
 | `SET_PASSWORD` | Yellow progress | Four digits, 1 to 5 | Main menu, password saved |
@@ -91,6 +113,15 @@ Cover the camera while entering a password to open it.
 | 3 | Clear all digits and resume |
 | 4 | Return to the main menu |
 
+### Idle timeouts
+
+- 30 seconds without a new gesture while entering a password or in the ESC menu
+  cancels the attempt and returns to the main menu.
+- 60 seconds without a new gesture in the main menu returns to calibration. A
+  saved password is kept.
+
+The times are set at the top of `src/threads/camera_thread.cpp`.
+
 ### Errors
 
 An error is not a state. Its screen replaces the current one until the failed
@@ -115,7 +146,10 @@ stateDiagram-v2
     state "ESC menu" as Esc
 
     [*] --> Calibration
-    Calibration --> NoPw: fist
+    Calibration --> NoPw: fist, no password saved
+    Calibration --> Saved: fist, password saved
+    NoPw --> Calibration: idle 60 s
+    Saved --> Calibration: idle 60 s
     NoPw --> Set: 2 fingers
     Saved --> Enter: 1 finger
     Saved --> Before: 2 fingers
@@ -134,6 +168,10 @@ stateDiagram-v2
     Esc --> Set: 1, 2 or 3
     Esc --> Enter: 1, 2 or 3
     Esc --> Before: 1, 2 or 3
-    Esc --> NoPw: 4, no password saved
-    Esc --> Saved: 4, password saved
+    Esc --> NoPw: 4 or idle 30 s, no password saved
+    Esc --> Saved: 4 or idle 30 s, password saved
+    Set --> NoPw: idle 30 s, no password saved
+    Set --> Saved: idle 30 s, password saved
+    Enter --> Saved: idle 30 s
+    Before --> Saved: idle 30 s
 ```

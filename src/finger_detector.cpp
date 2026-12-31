@@ -25,6 +25,9 @@ static_assert(FD_MIN_CONTOUR_AREA_FRACTION > 0.0 &&
               FD_MAX_CONTOUR_AREA_FRACTION > FD_MIN_CONTOUR_AREA_FRACTION &&
               FD_MAX_CONTOUR_AREA_FRACTION <= 1.0);
 static_assert(FD_MIN_CONTOUR_POINTS >= 3);
+static_assert(FD_MIN_HAND_CONTRAST > 0.0 && FD_MIN_HAND_CONTRAST < 255.0);
+static_assert(FD_MIN_FIST_AREA_FRACTION >= FD_MIN_CONTOUR_AREA_FRACTION &&
+              FD_MIN_FIST_AREA_FRACTION < FD_MAX_CONTOUR_AREA_FRACTION);
 
 static_assert(FD_CALIBRATION_MASK_MARGIN_PX >= 0);
 static_assert(FD_MIN_FINGER_CONTOUR_POINTS > 0 && FD_MIN_FINGER_DEPTH_PX >= 0.0);
@@ -50,6 +53,25 @@ bool FingerDetector::isEscape(const cv::Mat& image)
     const double fraction = static_cast<double>(cv::countNonZero(black))
                           / static_cast<double>(image.total());
     return fraction >= FD_ESC_BLACK_FRACTION;
+}
+
+// Turns the hand white and everything else black.
+// Returns false if the image has no clear bright object.
+bool FingerDetector::separateHand(cv::Mat& red)
+{
+    // Otsu's method picks the value that best splits the pixels into a dark
+    // group and a bright group, so it follows the lighting of each image.
+    cv::Mat hand;
+    const double split = cv::threshold(red, hand, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
+    cv::threshold(red, hand, split * FD_OTSU_SCALE, 255, cv::THRESH_BINARY);
+
+    // Otsu always finds two groups, even in an empty image, so check that
+    // they really differ.
+    const double handMean = cv::mean(red, hand)[0];
+    const double backgroundMean = cv::mean(red, ~hand)[0];
+
+    red = hand;
+    return handMean - backgroundMean >= FD_MIN_HAND_CONTRAST;
 }
 
 //custum morpholgical closing operation to produce better results
@@ -79,23 +101,27 @@ FingerDetector::Contour FingerDetector::findHandContour(const cv::Mat& image)
     cv::Mat red;
     cv::extractChannel(image, red, FD_RED_CHANNEL_INDEX);
 
-    // 2. Add an artificial dark border before Canny.
+    // 2. Smooth sensor noise, then separate the hand from the background.
+    //    A blurry hand edge or a gray background would otherwise leave
+    //    gaps in the Canny edges, or an edge around the whole frame.
+    cv::GaussianBlur(red, red,
+                     cv::Size(FD_GAUSSIAN_KERNEL_SIZE,
+                              FD_GAUSSIAN_KERNEL_SIZE),
+                     FD_GAUSSIAN_SIGMA);
+
+    if (!separateHand(red))
+        return Contour();
+
+    // 3. Add an artificial dark border, then apply Canny edge detection.
     //    A finger/forearm leaving the image is followed along the frame
     //    instead of splitting its contour into unrelated pieces.
-    cv::Mat padded;
+    cv::Mat padded, edges;
     cv::copyMakeBorder(red, padded,
                        FD_BORDER_PADDING_PX, FD_BORDER_PADDING_PX,
                        FD_BORDER_PADDING_PX, FD_BORDER_PADDING_PX,
                        cv::BORDER_CONSTANT | cv::BORDER_ISOLATED,
                        cv::Scalar(FD_BORDER_RED_VALUE));
-
-    // 3. Gaussian blur to smooth sensor noise then apply Canny edge detection.
-    cv::Mat blurred, edges;
-    cv::GaussianBlur(padded, blurred,
-                     cv::Size(FD_GAUSSIAN_KERNEL_SIZE,
-                              FD_GAUSSIAN_KERNEL_SIZE),
-                     FD_GAUSSIAN_SIGMA);
-    cv::Canny(blurred, edges,
+    cv::Canny(padded, edges,
               FD_CANNY_LOW_THRESHOLD, FD_CANNY_HIGH_THRESHOLD,
               FD_CANNY_SOBEL_SIZE, FD_CANNY_L2_GRADIENT);
 
@@ -172,7 +198,8 @@ bool FingerDetector::calibrate(const cv::Mat& image)
     // 1. Extract the largest valid contour.
     const Contour contour = findHandContour(image);
 
-    if (contour.empty())
+    if (contour.empty() || cv::contourArea(contour) <
+                           image.total() * FD_MIN_FIST_AREA_FRACTION)
         return false;
 
     // 2. Calculate the center of the contour.
@@ -333,3 +360,15 @@ cv::Mat FingerDetector::palmMask() const
                                  imageSize_.width, imageSize_.height);
     return palmMask_(originalImage).clone();
 }
+
+#ifdef CV_TEST_MODE
+std::vector<cv::Point> FingerDetector::handBorder(const cv::Mat& image)
+{
+    Contour contour = findHandContour(image);
+
+    for (cv::Point& p : contour)
+        p -= cv::Point(FD_BORDER_PADDING_PX, FD_BORDER_PADDING_PX);
+
+    return contour;
+}
+#endif

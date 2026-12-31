@@ -17,6 +17,9 @@ pthread_mutex_t shared_mutex;
 // Password progress
 int password_index = 0;
 
+// Set by the password thread once a password is saved
+bool password_exists = false;
+
 // Full system shutdown flag
 bool shutdown_requested = false;
 

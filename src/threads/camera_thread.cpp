@@ -2,18 +2,27 @@
 #include "state_machine.hpp"
 #include "finger_detector.hpp"
 #include "read_camera.hpp"
+#include "cv_test.hpp"
 
 #include <opencv2/core.hpp>
 #include <pthread.h>
 #include <cerrno>
 #include <cstdio>
 
+// Without a new gesture for this long, password entry and the ESC menu are
+// cancelled.
+constexpr int INPUT_IDLE_TIMEOUT_SECONDS = 30;
+
+// Without a new gesture for this long, the main menu returns to calibration.
+// 0 switches this off.
+constexpr int MAIN_MENU_IDLE_TIMEOUT_SECONDS = 60;
+
 // Accepts a gesture after it was seen in FRAMES_THRESHOLD images in a row.
 struct GestureFilter
 {
     int gesture = FD_INVALID;
     int consecutive_images = 0;
-    bool fist_seen = false;
+    bool fist_seen = true;
     int last_accepted = FD_INVALID; // cleared by a fist
 };
 
@@ -84,7 +93,7 @@ static void change_state(State from, State to)
     pthread_mutex_unlock(&shared_mutex);
 }
 
-// Send a confirmed gesture to the password thread.
+// Send a confirmed gesture or an idle timeout to the password thread.
 static bool send_password_digit(Worker* worker, int digit)
 {
     while (!should_stop(worker))
@@ -116,8 +125,10 @@ void* camera_thread(void* arg)
     cv::Mat image;
     GestureFilter filter;
     int calibrated_images = 0;
+    long long last_activity_ms = monotonic_ms();
 
     State state;
+    State main_menu;
     State previous_iteration_state = State::CALIBRATION;
 
     if (!camera_init())
@@ -131,14 +142,16 @@ void* camera_thread(void* arg)
         pthread_mutex_lock(&shared_mutex);
 
         state = current_state;
+        main_menu = main_menu_state();
 
         pthread_mutex_unlock(&shared_mutex);
 
         // 2. Start over when entering a different state
         if (state != previous_iteration_state)
         {
-            filter = GestureFilter{};
+            filter = GestureFilter{FD_INVALID, 0, true, filter.last_accepted};
             calibrated_images = 0;
+            last_activity_ms = monotonic_ms();
             previous_iteration_state = state;
         }
 
@@ -156,18 +169,68 @@ void* camera_thread(void* arg)
             calibrated_images =
                 detector.calibrate(image) ? calibrated_images + 1 : 0;
 
-            if (calibrated_images >= FRAMES_THRESHOLD)
+            if (calibrated_images >= CALIBRATION_FRAMES)
             {
-                change_state(state, State::MAIN_MENU_NO_SAVED_PASSWORD);
+                change_state(state, main_menu);
+
+#ifdef CV_TEST_MODE
+                cv_test_start(detector, image);
+#endif
             }
 
             continue;
         }
 
-        // 5. Process a confirmed gesture according to the current state
+#ifdef CV_TEST_MODE
+        cv_test_update(detector, image);
+#endif
+
+        // 5. Look for a confirmed gesture
         const int gesture =
             confirm_gesture(filter, detector.detect(image));
 
+        // Every newly confirmed gesture counts as activity, also a fist.
+        if (gesture != FD_INVALID)
+        {
+            last_activity_ms = monotonic_ms();
+        }
+
+        // 6. Check the idle timeouts
+        const long long idle_ms = monotonic_ms() - last_activity_ms;
+
+        const bool in_main_menu =
+            state == State::MAIN_MENU_NO_SAVED_PASSWORD ||
+            state == State::MAIN_MENU_SAVED_PASSWORD;
+
+        const bool in_password_menu =
+            state == State::SET_PASSWORD ||
+            state == State::ENTER_PASSWORD ||
+            state == State::ENTER_PASSWORD_BEFORE_SETTING_PASSWORD ||
+            state == State::ESC_MENU;
+
+        if (in_main_menu &&
+            MAIN_MENU_IDLE_TIMEOUT_SECONDS > 0 &&
+            idle_ms >= MAIN_MENU_IDLE_TIMEOUT_SECONDS * 1000LL)
+        {
+            change_state(state, State::CALIBRATION);
+            continue;
+        }
+
+        // The digits entered so far belong to the password thread, so it is
+        // asked to cancel the attempt.
+        if (in_password_menu &&
+            idle_ms >= INPUT_IDLE_TIMEOUT_SECONDS * 1000LL)
+        {
+            if (!send_password_digit(worker, PASSWORD_IDLE_TIMEOUT))
+            {
+                break;
+            }
+
+            last_activity_ms = monotonic_ms();
+            continue;
+        }
+
+        // 7. Process the gesture according to the current state
         // The fist is the resting pose and never an input.
         if (gesture == FD_INVALID || gesture == 0)
         {

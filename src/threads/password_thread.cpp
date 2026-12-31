@@ -74,7 +74,6 @@ void* password_thread(void* arg)
     Worker* worker = static_cast<Worker*>(arg);
 
     static Password saved_password{};
-    static bool password_exists = false;
 
     Password buffer{};
 
@@ -116,7 +115,28 @@ void* password_thread(void* arg)
 
         state = current_state;
 
-        // 4. Handle ESC menu commands.
+        // 4. Cancel the password attempt after an idle timeout.
+        if (digit == PASSWORD_IDLE_TIMEOUT)
+        {
+            if (state == State::SET_PASSWORD ||
+                state == State::ENTER_PASSWORD ||
+                state == State::ENTER_PASSWORD_BEFORE_SETTING_PASSWORD ||
+                state == State::ESC_MENU)
+            {
+                buffer.fill(0);
+                index = 0;
+                password_index = 0;
+
+                log_event("IDLE %s cancelled", state_name(state));
+                log_buffer(buffer, index);
+                set_state(main_menu_state());
+            }
+
+            pthread_mutex_unlock(&shared_mutex);
+            continue;
+        }
+
+        // 5. Handle ESC menu commands.
         if (state == State::ESC_MENU)
         {
             switch (digit)
@@ -145,9 +165,7 @@ void* password_thread(void* arg)
                     buffer.fill(0);
                     index = 0;
 
-                    set_state(password_exists
-                        ? State::MAIN_MENU_SAVED_PASSWORD
-                        : State::MAIN_MENU_NO_SAVED_PASSWORD);
+                    set_state(main_menu_state());
 
                     break;
 
@@ -174,7 +192,7 @@ void* password_thread(void* arg)
             continue;
         }
 
-        // 5. Only process digits in password entry states.
+        // 6. Only process digits in password entry states.
         if (state != State::SET_PASSWORD &&
             state != State::ENTER_PASSWORD &&
             state != State::ENTER_PASSWORD_BEFORE_SETTING_PASSWORD)
@@ -183,7 +201,7 @@ void* password_thread(void* arg)
             continue;
         }
 
-        // 6. Append a valid digit. A fist (0) is not a digit.
+        // 7. Append a valid digit. A fist (0) is not a digit.
         if (digit >= 1 && digit <= 5 && index < PASSWORD_LENGTH)
         {
             buffer[index] = digit;
@@ -192,7 +210,7 @@ void* password_thread(void* arg)
             log_buffer(buffer, index);
         }
 
-        // 7. Process the completed password.
+        // 8. Process the completed password.
         if (index == PASSWORD_LENGTH)
         {
             // Remember the state before submitting the password.
@@ -234,7 +252,7 @@ void* password_thread(void* arg)
             index = 0;
         }
 
-        // 8. Update progress for the LED thread.
+        // 9. Update progress for the LED thread.
         password_index = index;
 
         pthread_mutex_unlock(&shared_mutex);
